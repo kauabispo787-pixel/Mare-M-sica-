@@ -1,0 +1,54 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Maré Música</title><link rel="manifest" href="manifest.json"><link rel="icon" href="icon.svg"><meta name="theme-color" content="#17216b">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#17216b;color:#f4f6ff;font:16px/1.4 "Trebuchet MS",system-ui,sans-serif;padding:env(safe-area-inset-top) 0 190px}
+main{max-width:620px;margin:auto;padding:20px}h1{font-size:2rem;margin:0}#net{color:#ffd23f;margin:0 0 20px}
+button,input,.add{font:inherit;border-radius:8px;border:2px solid #ffd23f;padding:10px 14px;background:none;color:inherit;cursor:pointer}
+nav{display:flex;gap:8px;margin-bottom:16px}nav button{flex:1}.on,.add{background:#ffd23f;color:#17216b;font-weight:bold}
+form{display:flex;gap:8px}input[type=search]{flex:1;min-width:0;cursor:text}.add{display:inline-block}
+ul{list-style:none;padding:0}li{display:flex;gap:8px;border-bottom:1px solid #ffffff30;padding:4px 0}
+li button{border:0;text-align:left}li .t{flex:1;min-width:0;overflow-wrap:anywhere}li .tocando{color:#ffd23f;font-weight:bold}
+footer{position:fixed;bottom:0;left:0;right:0;background:#0d1445;padding:12px 16px calc(12px + env(safe-area-inset-bottom));text-align:center}
+audio{width:100%;max-width:600px}footer button{margin:6px 4px 0}[hidden]{display:none}
+</style></head><body><main>
+<h1>Maré Música</h1><small>Versão 3</small><p id="net" role="status"></p>
+<nav><button id="bOff" class="on">Minhas músicas</button><button id="bOn">Buscar online</button></nav>
+<section id="off"><label class="add">Adicionar músicas<input id="file" type="file" accept="audio/*" multiple hidden></label><ul id="lib"></ul></section>
+<section id="on" hidden><form id="f"><input id="q" type="search" placeholder="Artista ou música" aria-label="Buscar" required><button>Buscar</button></form><p id="msg">A busca toca faixas completas do Audius.</p><ul id="res"></ul></section>
+</main>
+<footer><p id="now" style="margin:0 0 6px">Escolha uma música</p><audio id="a" controls></audio><br><button id="prev">Anterior</button><button id="next">Próxima</button><button id="shuf" aria-pressed="false">Aleatório</button></footer>
+<script>
+const $=id=>document.getElementById(id),a=$('a');let db,lib=[],res=[],queue=[],i=-1,url,shuffle=false;
+const open=indexedDB.open('mare',1);
+open.onupgradeneeded=()=>open.result.createObjectStore('songs',{keyPath:'id',autoIncrement:true});
+open.onsuccess=()=>{db=open.result;load()};
+open.onerror=()=>$('lib').textContent='Este navegador não permitiu salvar músicas.';
+const store=m=>db.transaction('songs',m).objectStore('songs');
+function load(){store('readonly').getAll().onsuccess=e=>{lib=e.target.result;draw($('lib'),lib,true)}}
+function draw(ul,list,local){ul.textContent='';
+ if(!list.length&&local)ul.textContent='Adicione arquivos do aparelho para ouvir sem internet.';
+ list.forEach((s,n)=>{const li=document.createElement('li'),b=document.createElement('button');
+  b.className='t'+(url&&queue[i]===s?' tocando':'');b.textContent=s.name;b.onclick=()=>{queue=list;play(n)};li.append(b);
+  if(local){const x=document.createElement('button');x.textContent='Excluir';x.onclick=()=>{store('readwrite').delete(s.id).onsuccess=load};li.append(x)}
+  ul.append(li)})}
+function play(n){i=n;const s=queue[i];if(!s)return;if(url)URL.revokeObjectURL(url);
+ url=s.blob?URL.createObjectURL(s.blob):s.src;a.src=url;a.play().catch(()=>$('now').textContent='Toque no play para ouvir: '+s.name);
+ $('now').textContent=s.name;draw($('lib'),lib,true);draw($('res'),res);
+ if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:s.name})}
+function step(d){const L=queue.length;if(!L)return;play(shuffle&&L>1?(i+1+Math.floor(Math.random()*(L-1)))%L:(i+d+L)%L)}
+$('next').onclick=()=>step(1);$('prev').onclick=()=>step(-1);a.onended=()=>step(1);
+if('mediaSession'in navigator){navigator.mediaSession.setActionHandler('nexttrack',()=>step(1));navigator.mediaSession.setActionHandler('previoustrack',()=>step(-1))}
+$('shuf').onclick=e=>{shuffle=!shuffle;e.target.classList.toggle('on',shuffle);e.target.setAttribute('aria-pressed',shuffle)};
+$('file').onchange=e=>{const t=db.transaction('songs','readwrite');for(const f of e.target.files)t.objectStore('songs').add({name:f.name.replace(/\.[^.]+$/,''),blob:f});
+ t.oncomplete=load;t.onabort=()=>alert('Não foi possível salvar. Verifique o espaço livre.');e.target.value=''};
+function tab(on){$('on').hidden=!on;$('off').hidden=on;$('bOn').classList.toggle('on',on);$('bOff').classList.toggle('on',!on)}
+$('bOn').onclick=()=>tab(true);$('bOff').onclick=()=>tab(false);
+$('f').onsubmit=e=>{e.preventDefault();if(!navigator.onLine){$('msg').textContent='Sem internet. Ouça em Minhas músicas.';return}
+ $('msg').textContent='Buscando…';const api='https://api.audius.co/v1/tracks';
+ fetch(api+'/search?app_name=mare&query='+encodeURIComponent($('q').value),{signal:AbortSignal.timeout(10000)}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
+  res=d.data.filter(r=>r.is_streamable!==false&&!r.is_stream_gated).map(r=>({name:r.title+', de '+r.user.name,src:api+'/'+r.id+'/stream?app_name=mare'}));
+  draw($('res'),res);$('msg').textContent=res.length?'Faixas completas, via Audius.':'Nada encontrado.'}).catch(()=>$('msg').textContent='A busca falhou. Tente de novo.')};
+const net=()=>$('net').textContent=navigator.onLine?'Você está online':'Você está offline';ononline=onoffline=net;net();
+if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
+</script></body></html>
